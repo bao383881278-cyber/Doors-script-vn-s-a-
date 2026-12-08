@@ -1,0 +1,218 @@
+local L, P, S, PP, RS, SS = game:GetService("Lighting"), game:GetService("Players"), game:GetService("StarterGui"), game:GetService("ProximityPromptService"), game:GetService("ReplicatedStorage"), game:GetService("SoundService")
+local LP = P.LocalPlayer
+local PG = LP:WaitForChild("PlayerGui")
+
+-- Dọn ESP & UI cũ
+for _, v in pairs(workspace:GetDescendants()) do if v.Name == "LE" or v.Name == "LT" then pcall(function() v:Destroy() end) end end
+if PG:FindFirstChild("DCG") then PG.DCG:Destroy() end
+
+-- 1. Speed 20 & Fullbright
+local function setSpd(c)
+	local h = c and c:WaitForChild("Humanoid", 5)
+	if h then h.WalkSpeed = 20 h:GetPropertyChangedSignal("WalkSpeed"):Connect(function() if h.WalkSpeed > 0 and h.WalkSpeed ~= 20 then h.WalkSpeed = 20 end end) end
+end
+if LP.Character then setSpd(LP.Character) end
+LP.CharacterAdded:Connect(setSpd)
+
+pcall(function()
+	L.Brightness, L.ClockTime, L.FogEnd, L.GlobalShadows = 2, 14, 1e5, false
+	L.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+	L:GetPropertyChangedSignal("Ambient"):Connect(function() L.Ambient = Color3.fromRGB(128, 128, 128) end)
+end)
+
+-- 2. Xóa mưa, tiếng mưa & giảm hiệu ứng đỡ lag
+local function cleanLag(v)
+	pcall(function()
+		local n = v.Name:lower()
+		if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") or v:IsA("Beam") then
+			v.Enabled = false
+		elseif v:IsA("Sound") and (n:find("rain") or n:find("storm") or n:find("thunder")) then
+			v.Volume = 0 v:Stop()
+		elseif v:IsA("BasePart") then
+			v.Material = Enum.Material.SmoothPlastic
+			v.Reflectance = 0
+		end
+	end)
+end
+
+for _, v in pairs(workspace:GetDescendants()) do cleanLag(v) end
+for _, v in pairs(SS:GetDescendants()) do cleanLag(v) end
+workspace.DescendantAdded:Connect(cleanLag)
+SS.DescendantAdded:Connect(cleanLag)
+
+-- 3. Bấm nhanh & Auto Loot CHỈ 1 LẦN (Không đóng mở lại)
+local prompts, looted = {}, {}
+PP.PromptButtonHoldBegan:Connect(function(p) pcall(function() if fireproximityprompt then fireproximityprompt(p) else p.HoldDuration = 0 end end) end)
+
+task.spawn(function()
+	while task.wait(0.2) do
+		local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+		if r and fireproximityprompt then
+			for p in pairs(prompts) do
+				if not p or not p.Parent or looted[p] then
+					prompts[p] = nil
+				elseif p.Enabled then
+					local pt = p.Parent:IsA("BasePart") and p.Parent or p.Parent:FindFirstChildWhichIsA("BasePart")
+					if pt and (r.Position - pt.Position).Magnitude <= p.MaxActivationDistance + 2 then
+						looted[p] = true
+						prompts[p] = nil
+						pcall(function() fireproximityprompt(p) end)
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- 4. Giải mã Phòng 50 (Bản sửa lỗi bắt chuẩn dữ liệu mới & hiện thông báo khi đủ mã)
+local gui = Instance.new("ScreenGui", PG) gui.Name, gui.ResetOnSpawn = "DCG", false
+local lbl = Instance.new("TextLabel", gui)
+lbl.Size, lbl.Position, lbl.BackgroundColor3, lbl.BackgroundTransparency = UDim2.new(0, 280, 0, 48), UDim2.new(0.5, -140, 0.08, 0), Color3.fromRGB(15, 15, 15), 0.15
+lbl.TextColor3, lbl.TextStrokeTransparency, lbl.Font, lbl.TextSize, lbl.Visible = Color3.fromRGB(0, 255, 127), 0, Enum.Font.SourceSansBold, 24, false
+Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 10)
+local stroke = Instance.new("UIStroke", lbl) stroke.Color, stroke.Thickness = Color3.fromRGB(0, 255, 127), 2
+
+local hints, notified50 = {}, false
+
+local function checkLibraryCode()
+	pcall(function()
+		-- Quét toàn bộ dữ liệu số từ sách trong PlayerGui (MainUI / PermUI)
+		for _, v in pairs(PG:GetDescendants()) do
+			if v:IsA("ImageLabel") and v.Parent and v.Parent.Name == "Hints" then
+				local t = v:FindFirstChildWhichIsA("TextLabel")
+				if t and tonumber(t.Text) then
+					hints[v.Image .. tostring(v.ImageRectOffset)] = t.Text
+				end
+			end
+		end
+
+		-- Tìm mảnh giấy giải mã trong Balo hoặc trên tay
+		local paper = (LP.Character and LP.Character:FindFirstChild("LibraryHintPaper")) or LP.Backpack:FindFirstChild("LibraryHintPaper")
+		local ui = paper and (paper:FindFirstChild("UI") or PG:FindFirstChild("LibraryHintPaper", true))
+		if not ui then return end
+
+		local res, cnt = {}, 0
+		for i = 1, 5 do
+			local slot = ui:FindFirstChild(tostring(i))
+			local num = "?"
+			if slot and slot:IsA("ImageLabel") then
+				local found = hints[slot.Image .. tostring(slot.ImageRectOffset)]
+				if found then
+					num = found
+					cnt = cnt + 1
+				end
+			end
+			table.insert(res, num)
+		end
+
+		local codeStr = table.concat(res, " ")
+		if cnt >= 5 then
+			lbl.Visible = true
+			lbl.Text = "MÃ PHÒNG 50: " .. codeStr
+			if not notified50 then
+				notified50 = true
+				S:SetCore("SendNotification", {
+					Title = "✅ ĐÃ ĐỦ MÃ PHÒNG 50!",
+					Text = "Mật mã là: " .. codeStr,
+					Duration = 10
+				})
+			end
+		elseif cnt > 0 then
+			lbl.Visible = true
+			lbl.TextColor3 = Color3.fromRGB(255, 215, 0)
+			stroke.Color = Color3.fromRGB(255, 215, 0)
+			lbl.Text = "ĐANG TÌM (" .. cnt .. "/5): " .. codeStr
+		end
+	end)
+end
+
+-- Tự động kiểm tra mã mỗi 0.5s khi đang ở Phòng 50 (cực nhẹ)
+task.spawn(function()
+	while task.wait(0.5) do
+		local lr = RS:FindFirstChild("GameData") and RS.GameData:FindFirstChild("LatestRoom")
+		if lr and tonumber(lr.Value) == 50 then
+			checkLibraryCode()
+		end
+	end
+end)
+
+-- 5. Hệ thống ESP
+local function esp(o, txt, col)
+	if not o or o:FindFirstChild("LE") then return end
+	local h = Instance.new("Highlight", o) h.Name, h.Adornee, h.FillColor, h.OutlineColor, h.FillTransparency = "LE", o, col, col, 0.75
+	local b = Instance.new("BillboardGui", o) b.Name, b.Adornee, b.Size, b.StudsOffset, b.AlwaysOnTop = "LT", o, UDim2.new(0, 110, 0, 28), Vector3.new(0, 2, 0), true
+	local t = Instance.new("TextLabel", b) t.Size, t.BackgroundTransparency, t.Text, t.TextColor3, t.TextStrokeTransparency, t.TextScaled, t.Font = UDim2.new(1, 0, 1, 0), 1, txt, col, 0, true, Enum.Font.SourceSansBold
+	return t
+end
+
+local items = {Lighter="Bật lửa", Flashlight="Đèn pin", Lockpick="Chìa vạn năng", Vitamins="Thuốc", Crucifix="Thánh giá", SkeletonKey="Chìa xương", Candle="Nến", Bandage="Băng gạc", Battery="Pin", Shears="Kéo", Glowstick="Que sáng", LibraryHintPaper="Giấy mã"}
+local function isItem(v)
+	if not v:IsA("Model") or not (v:FindFirstChild("ModulePrompt", true) or v:FindFirstChildWhichIsA("ProximityPrompt", true)) then return false end
+	local p = v.Parent
+	while p and p ~= workspace do local n = p.Name:lower() if n:find("book") or n:find("shelf") or n:find("cabinet") or n:find("wardrobe") or n:find("closet") then return false end p = p.Parent end
+	return true
+end
+
+local function scan(v)
+	if not v or not v.Parent then return end
+	if v.Name == "Door" and v.Parent.Name == "Door" then esp(v, "Cửa", Color3.fromRGB(0, 255, 127))
+	elseif v.Name == "KeyObtain" then esp(v, "Chìa khóa", Color3.fromRGB(255, 255, 0))
+	elseif v.Name == "ChestBox" or v.Name == "ChestBoxLocked" then esp(v, "Rương", Color3.fromRGB(255, 170, 0))
+	elseif v.Name == "LiveHintBook" then esp(v, "Sách", Color3.fromRGB(255, 0, 255))
+	elseif v.Name == "BreakerPolePickup" then esp(v, "Cầu chì", Color3.fromRGB(0, 255, 255))
+	elseif items[v.Name] and isItem(v) then esp(v, items[v.Name], Color3.fromRGB(0, 191, 255))
+	elseif v:IsA("ProximityPrompt") and not looted[v] then
+		pcall(function() v.HoldDuration = 0 end)
+		local pn, gpn = v.Parent.Name, v.Parent.Parent and v.Parent.Parent.Name or ""
+		if pn == "Knobs" or pn:find("Chest") or gpn:find("Chest") or pn:find("Gold") or gpn:find("Gold") or pn == "ModulePrompt" or gpn == "KeyObtain" or gpn == "LiveHintBook" or gpn == "LibraryHintPaper" or gpn == "BreakerPolePickup" then
+			prompts[v] = true
+		end
+	end
+end
+
+local rooms = workspace:WaitForChild("CurrentRooms", 10)
+local function loadRoom(rm)
+	if not rm then return end
+	for _, v in pairs(rm:GetDescendants()) do scan(v) end
+	rm.DescendantAdded:Connect(function(v)
+		task.wait(0.1)
+		local lr = RS:FindFirstChild("GameData") and RS.GameData:FindFirstChild("LatestRoom")
+		if not lr or tostring(lr.Value) == rm.Name then scan(v) end
+	end)
+end
+
+local lr = RS:FindFirstChild("GameData") and RS.GameData:FindFirstChild("LatestRoom")
+if rooms and lr then
+	loadRoom(rooms:FindFirstChild(tostring(lr.Value)))
+	lr.Changed:Connect(function(n)
+		if tonumber(n) and tonumber(n) > 50 then lbl.Visible = false end
+		for _, rm in pairs(rooms:GetChildren()) do
+			if rm.Name ~= tostring(n) then for _, d in pairs(rm:GetDescendants()) do if d.Name == "LE" or d.Name == "LT" then pcall(function() d:Destroy() end) end end end
+		end
+		task.wait(0.15) loadRoom(rooms:FindFirstChild(tostring(n)))
+	end)
+end
+
+-- 6. Entity Notifier + ESP mét
+local mobs = {RushMoving="RUSH", AmbushMoving="AMBUSH", Eyes="EYES", HaltHeartbeat="HALT", SeekMoving="SEEK", FigureRig="FIGURE", A60="A-60", A120="A-120", Screech="SCREECH (QUAY NHÌN NÓ!)"}
+local function track(o, name)
+	local t = esp(o, name.." [?m]", Color3.fromRGB(255, 50, 50))
+	if not t then return end
+	task.spawn(function()
+		while o and o.Parent and t and t.Parent do
+			local r, pt = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart"), o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart")
+			if r and pt then t.Text = name.." ["..math.floor((r.Position - pt.Position).Magnitude / 3.57).."m]" end
+			task.wait(0.15)
+		end
+	end)
+end
+
+local function onMob(c)
+	local n = mobs[c.Name]
+	if n then pcall(function() S:SetCore("SendNotification", {Title="⚠️ CẢNH BÁO", Text=n, Duration=4}) end) task.wait(0.1) track(c, n) end
+end
+workspace.ChildAdded:Connect(onMob)
+if workspace.CurrentCamera then workspace.CurrentCamera.ChildAdded:Connect(onMob) end
+if rooms then rooms.DescendantAdded:Connect(function(v) if v.Name == "FigureRig" then task.wait(0.1) track(v, "FIGURE") end end) end
+
+pcall(function() S:SetCore("SendNotification", {Title="DOORS Lite v11", Text="Đã bật Auto Loot 1 lần!", Duration=3}) end)
